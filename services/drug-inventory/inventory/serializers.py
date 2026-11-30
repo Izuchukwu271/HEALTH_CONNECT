@@ -26,7 +26,17 @@ class StockRecordSerializer(serializers.ModelSerializer):
         fields = "__all__"
 
 
+
 class StockTransactionSerializer(serializers.ModelSerializer):
     class Meta:
         model = StockTransaction
         fields = "__all__"
+        read_only_fields = ("created_at",)
+
+    def validate_quantity(self, value):
+        if value <= 0:
+            raise serializers.ValidationError(
+                "Transaction quantity must be greater than zero."
+            )
+
+        return value
