@@ -1,6 +1,9 @@
 from rest_framework import mixins, viewsets
 from django.db import transaction
 from rest_framework.exceptions import ValidationError
+from datetime import date, timedelta
+from rest_framework.decorators import action
+from rest_framework.response import Response
 
 
 
@@ -25,9 +28,44 @@ class MedicineViewSet(viewsets.ModelViewSet):
 
 
 class MedicineBatchViewSet(viewsets.ModelViewSet):
-    queryset = MedicineBatch.objects.all()
+    queryset = MedicineBatch.objects.select_related("medicine")
     serializer_class = MedicineBatchSerializer
 
+    @action(detail=False, methods=["get"])
+    def expired(self, request):
+        batches = self.get_queryset().filter(
+            expiry_date__lt=date.today()
+        )
+        serializer = self.get_serializer(batches, many=True)
+        return Response(serializer.data)
+
+    @action(detail=False, methods=["get"])
+    def critical(self, request):
+        today = date.today()
+        batches = self.get_queryset().filter(
+            expiry_date__gte=today,
+            expiry_date__lte=today + timedelta(days=30)
+        )
+        serializer = self.get_serializer(batches, many=True)
+        return Response(serializer.data)
+
+    @action(detail=False, methods=["get"])
+    def warning(self, request):
+        today = date.today()
+        batches = self.get_queryset().filter(
+            expiry_date__gt=today + timedelta(days=30),
+            expiry_date__lte=today + timedelta(days=60)
+        )
+        serializer = self.get_serializer(batches, many=True)
+        return Response(serializer.data)
+
+    @action(detail=False, methods=["get"])
+    def valid(self, request):
+        batches = self.get_queryset().filter(
+            expiry_date__gt=date.today() + timedelta(days=60)
+        )
+        serializer = self.get_serializer(batches, many=True)
+        return Response(serializer.data)
 
 class StockRecordViewSet(
     mixins.ListModelMixin,
@@ -78,6 +116,13 @@ class StockTransactionViewSet(
             StockTransaction.TransactionType.ISSUE,
             StockTransaction.TransactionType.TRANSFER_OUT,
         ]:
+    # Prevent issuing or transferring expired medicine.
+            if stock_record.batch.expiry_date < date.today():
+                        raise ValidationError({
+                            "batch": "Cannot issue or transfer expired medicine."
+                        })
+
+            # Check whether sufficient stock is available.
             if stock_record.quantity < quantity:
                 raise ValidationError({
                     "quantity": "Insufficient stock available."
@@ -85,6 +130,7 @@ class StockTransactionViewSet(
 
             new_quantity = stock_record.quantity - quantity
 
+        
         else:
             raise ValidationError({
                 "transaction_type": (

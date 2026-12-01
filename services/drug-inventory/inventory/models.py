@@ -1,4 +1,5 @@
 from django.db import models
+from django.core.exceptions import ValidationError
 
 
 class Medicine(models.Model):
@@ -30,6 +31,18 @@ class MedicineBatch(models.Model):
 
     def __str__(self):
         return f"{self.medicine.name} - {self.batch_number}"
+
+    def clean(self):
+        if (
+            self.manufacturing_date
+            and self.expiry_date
+            and self.expiry_date <= self.manufacturing_date
+        ):
+            raise ValidationError({
+                "expiry_date": (
+                    "Expiry date must be later than manufacturing date."
+                )
+            })
 
 class StockRecord(models.Model):
     batch = models.ForeignKey(

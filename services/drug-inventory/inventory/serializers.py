@@ -1,5 +1,6 @@
 
 from rest_framework import serializers
+from datetime import date, timedelta
 from .models import (
     Medicine,
     MedicineBatch,
@@ -15,10 +16,51 @@ class MedicineSerializer(serializers.ModelSerializer):
 
 
 class MedicineBatchSerializer(serializers.ModelSerializer):
+    expiry_status = serializers.SerializerMethodField()
+    days_until_expiry = serializers.SerializerMethodField()
+
     class Meta:
         model = MedicineBatch
         fields = "__all__"
 
+    def validate(self, data):
+        manufacturing_date = data.get(
+            "manufacturing_date",
+            getattr(self.instance, "manufacturing_date", None)
+        )
+
+        expiry_date = data.get(
+            "expiry_date",
+            getattr(self.instance, "expiry_date", None)
+        )
+
+        if (
+            manufacturing_date
+            and expiry_date
+            and expiry_date <= manufacturing_date
+        ):
+            raise serializers.ValidationError({
+                "expiry_date": (
+                    "Expiry date must be later than manufacturing date."
+                )
+            })
+
+        return data
+
+    def get_days_until_expiry(self, obj):
+        return (obj.expiry_date - date.today()).days
+
+    def get_expiry_status(self, obj):
+        days_remaining = self.get_days_until_expiry(obj)
+
+        if days_remaining < 0:
+            return "expired"
+        elif days_remaining <= 30:
+            return "critical"
+        elif days_remaining <= 60:
+            return "warning"
+        else:
+            return "valid"
 
 class StockRecordSerializer(serializers.ModelSerializer):
     class Meta:
