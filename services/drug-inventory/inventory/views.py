@@ -4,7 +4,7 @@ from rest_framework.exceptions import ValidationError
 from datetime import date, timedelta
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from django.db.models import F
+from django.db.models import F, Sum
 from django.utils import timezone
 from .models import StockAlert
 
@@ -94,6 +94,60 @@ class StockRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
         serializer = self.get_serializer(records, many=True)
         return Response(serializer.data)
+    
+    @action(detail=False, methods=["get"])
+    def dashboard(self, request):
+        today = date.today()
+
+        # Count all registered medicines.
+        total_medicines = Medicine.objects.count()
+
+        # Count all medicine batches.
+        total_batches = MedicineBatch.objects.count()
+
+        # Count all stock records.
+        total_stock_records = StockRecord.objects.count()
+
+        # Calculate the total quantity of medicine in stock.
+        total_stock_units = (
+            StockRecord.objects.aggregate(
+                total=Sum("quantity")
+            )["total"] or 0
+        )
+
+        # Find records with low stock.
+        low_stock_records = StockRecord.objects.filter(
+            quantity__gt=0,
+            quantity__lte=F("minimum_stock_level")
+        ).count()
+
+        # Find records with no stock.
+        out_of_stock_records = StockRecord.objects.filter(
+            quantity=0
+        ).count()
+
+        # Count expired batches.
+        expired_batches = MedicineBatch.objects.filter(
+            expiry_date__lt=today
+        ).count()
+
+        # Count batches expiring within 30 days.
+        expiring_soon_batches = MedicineBatch.objects.filter(
+            expiry_date__gte=today,
+            expiry_date__lte=today + timedelta(days=30)
+        ).count()
+
+        return Response({
+            "total_medicines": total_medicines,
+            "total_batches": total_batches,
+            "total_stock_records": total_stock_records,
+            "total_stock_units": total_stock_units,
+            "low_stock_records": low_stock_records,
+            "out_of_stock_records": out_of_stock_records,
+            "expired_batches": expired_batches,
+            "expiring_soon_batches": expiring_soon_batches,
+        })
+
     
 class StockTransactionViewSet(
     mixins.ListModelMixin,
