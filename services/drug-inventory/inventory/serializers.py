@@ -7,6 +7,7 @@ from .models import (
     StockRecord,
     StockTransaction,
 )
+from .models import StockAlert
 
 
 class MedicineSerializer(serializers.ModelSerializer):
@@ -82,3 +83,9 @@ class StockTransactionSerializer(serializers.ModelSerializer):
             )
 
         return value
+
+class StockAlertSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = StockAlert
+        fields = "__all__"
+        read_only_fields = ("created_at", "resolved_at")    

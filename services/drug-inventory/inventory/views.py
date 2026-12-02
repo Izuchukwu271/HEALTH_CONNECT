@@ -4,6 +4,9 @@ from rest_framework.exceptions import ValidationError
 from datetime import date, timedelta
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from django.db.models import F
+from django.utils import timezone
+from .models import StockAlert
 
 
 
@@ -19,6 +22,7 @@ from .serializers import (
     MedicineBatchSerializer,
     StockRecordSerializer,
     StockTransactionSerializer,
+    StockAlertSerializer,
 )
 
 
@@ -67,15 +71,30 @@ class MedicineBatchViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(batches, many=True)
         return Response(serializer.data)
 
-class StockRecordViewSet(
-    mixins.ListModelMixin,
-    mixins.RetrieveModelMixin,
-    viewsets.GenericViewSet,
-):
-    queryset = StockRecord.objects.all()
+class StockRecordViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = StockRecord.objects.select_related(
+        "batch",
+        "batch__medicine",
+    )
     serializer_class = StockRecordSerializer
 
+    @action(detail=False, methods=["get"])
+    def low_stock(self, request):
+        records = self.get_queryset().filter(
+            quantity__gt=0,
+            quantity__lte=F("minimum_stock_level"),
+        )
 
+        serializer = self.get_serializer(records, many=True)
+        return Response(serializer.data)
+
+    @action(detail=False, methods=["get"])
+    def out_of_stock(self, request):
+        records = self.get_queryset().filter(quantity=0)
+
+        serializer = self.get_serializer(records, many=True)
+        return Response(serializer.data)
+    
 class StockTransactionViewSet(
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
@@ -88,6 +107,40 @@ class StockTransactionViewSet(
         "stock_record__batch__medicine",
     )
     serializer_class = StockTransactionSerializer
+    def update_stock_alert(self, stock_record):
+        if stock_record.quantity == 0:
+            alert_type = StockAlert.AlertType.OUT_OF_STOCK
+
+        elif stock_record.quantity <= stock_record.minimum_stock_level:
+            alert_type = StockAlert.AlertType.LOW_STOCK
+
+        else:
+            alert_type = None
+
+        active_alerts = StockAlert.objects.filter(
+            stock_record=stock_record,
+            status=StockAlert.AlertStatus.ACTIVE
+        )
+
+        if alert_type is None:
+            active_alerts.update(
+                status=StockAlert.AlertStatus.RESOLVED,
+                resolved_at=timezone.now()
+            )
+            return
+
+        active_alerts.exclude(
+            alert_type=alert_type
+        ).update(
+            status=StockAlert.AlertStatus.RESOLVED,
+            resolved_at=timezone.now()
+        )
+
+        if not active_alerts.filter(alert_type=alert_type).exists():
+            StockAlert.objects.create(
+                stock_record=stock_record,
+                alert_type=alert_type
+            )
 
     @transaction.atomic
     def perform_create(self, serializer):
@@ -145,3 +198,25 @@ class StockTransactionViewSet(
         stock_record.save(
             update_fields=["quantity", "last_updated"]
         )
+        self.update_stock_alert(stock_record)
+
+class StockAlertViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = StockAlert.objects.select_related(
+        "stock_record",
+        "stock_record__batch",
+        "stock_record__batch__medicine",
+    ).order_by("-created_at")
+
+    serializer_class = StockAlertSerializer
+
+    @action(detail=False, methods=["get"])
+    def active(self, request):
+        alerts = self.get_queryset().filter(status="active")
+        serializer = self.get_serializer(alerts, many=True)
+        return Response(serializer.data)
+
+    @action(detail=False, methods=["get"])
+    def resolved(self, request):
+        alerts = self.get_queryset().filter(status="resolved")
+        serializer = self.get_serializer(alerts, many=True)
+        return Response(serializer.data)        

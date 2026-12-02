@@ -53,6 +53,7 @@ class StockRecord(models.Model):
 
     facility_id = models.UUIDField()
     quantity = models.PositiveIntegerField(default=0)
+    minimum_stock_level = models.PositiveIntegerField(default=20)
 
     last_updated = models.DateTimeField(auto_now=True)
 
@@ -90,3 +91,37 @@ class StockTransaction(models.Model):
 
     def __str__(self):
         return f"{self.transaction_type} - {self.quantity}"
+
+
+class StockAlert(models.Model):
+
+    class AlertType(models.TextChoices):
+        LOW_STOCK = "low_stock", "Low Stock"
+        OUT_OF_STOCK = "out_of_stock", "Out of Stock"
+
+    class AlertStatus(models.TextChoices):
+        ACTIVE = "active", "Active"
+        RESOLVED = "resolved", "Resolved"
+
+    stock_record = models.ForeignKey(
+        StockRecord,
+        on_delete=models.PROTECT,
+        related_name="alerts"
+    )
+
+    alert_type = models.CharField(
+        max_length=20,
+        choices=AlertType.choices
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=AlertStatus.choices,
+        default=AlertStatus.ACTIVE
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"{self.alert_type} - {self.stock_record}"    
