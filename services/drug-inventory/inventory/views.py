@@ -7,6 +7,20 @@ from rest_framework.response import Response
 from django.db.models import F, Sum
 from django.utils import timezone
 from .models import StockAlert
+from io import BytesIO
+from django.http import HttpResponse
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.platypus import (
+    SimpleDocTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+)
 
 
 
@@ -147,6 +161,255 @@ class StockRecordViewSet(viewsets.ReadOnlyModelViewSet):
             "expired_batches": expired_batches,
             "expiring_soon_batches": expiring_soon_batches,
         })
+    
+    
+    @action(detail=False, methods=["get"])
+    def report(self, request):
+        today = date.today()
+
+        records = list(
+            self.get_queryset().order_by("batch__medicine__name")
+        )
+
+        buffer = BytesIO()
+
+        document = SimpleDocTemplate(
+            buffer,
+            pagesize=landscape(A4),
+            rightMargin=12 * mm,
+            leftMargin=12 * mm,
+            topMargin=12 * mm,
+            bottomMargin=15 * mm,
+        )
+
+        styles = getSampleStyleSheet()
+        elements = []
+
+        # ------------------------------------------------
+        # 1. REPORT HEADER
+        # ------------------------------------------------
+
+        elements.append(
+            Paragraph(
+                "HEALTH CONNECT",
+                styles["Title"]
+            )
+        )
+
+        elements.append(
+            Paragraph(
+                "DRUG INVENTORY MANAGEMENT REPORT",
+                styles["Heading2"]
+            )
+        )
+
+        elements.append(
+            Paragraph(
+                f"Generated on: {today.strftime('%d %B %Y')}",
+                styles["Normal"]
+            )
+        )
+
+        elements.append(Spacer(1, 12))
+
+        # ------------------------------------------------
+        # 2. CALCULATE INVENTORY STATISTICS
+        # ------------------------------------------------
+
+        total_records = len(records)
+
+        total_stock_units = sum(
+            record.quantity for record in records
+        )
+
+        usable_stock_units = sum(
+            record.quantity
+            for record in records
+            if record.batch.expiry_date >= today
+        )
+
+        expired_stock_units = sum(
+            record.quantity
+            for record in records
+            if record.batch.expiry_date < today
+        )
+
+        expired_batches = MedicineBatch.objects.filter(
+            expiry_date__lt=today
+        ).count()
+
+        expiring_soon_batches = MedicineBatch.objects.filter(
+            expiry_date__gte=today,
+            expiry_date__lte=today + timedelta(days=30)
+        ).count()
+
+        low_stock_records = StockRecord.objects.filter(
+            quantity__gt=0,
+            quantity__lte=F("minimum_stock_level"),
+        ).exclude(
+            batch__expiry_date__lt=today
+        ).count()
+
+        out_of_stock_records = StockRecord.objects.filter(
+            quantity=0
+        ).count()
+
+        # ------------------------------------------------
+        # 3. INVENTORY SUMMARY TABLE
+        # ------------------------------------------------
+
+        summary_data = [
+            ["INVENTORY METRIC", "VALUE"],
+            ["Total stock records", str(total_records)],
+            ["Total physical stock units", str(total_stock_units)],
+            ["Usable stock units", str(usable_stock_units)],
+            ["Expired stock units", str(expired_stock_units)],
+            ["Expired medicine batches", str(expired_batches)],
+            ["Batches expiring within 30 days", str(expiring_soon_batches)],
+            ["Low-stock records", str(low_stock_records)],
+            ["Out-of-stock records", str(out_of_stock_records)],
+        ]
+
+        summary_table = Table(
+            summary_data,
+            colWidths=[100 * mm, 40 * mm],
+        )
+
+        summary_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#263B5E")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("BACKGROUND", (0, 1), (-1, -1), colors.HexColor("#F0F4F8")),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+            ("TOPPADDING", (0, 0), (-1, -1), 6),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+        ]))
+
+        elements.append(
+            Paragraph("INVENTORY OVERVIEW", styles["Heading2"])
+        )
+
+        elements.append(summary_table)
+        elements.append(Spacer(1, 18))
+
+        # ------------------------------------------------
+        # 4. DETAILED INVENTORY TABLE
+        # ------------------------------------------------
+
+        elements.append(
+            Paragraph("DETAILED STOCK RECORDS", styles["Heading2"])
+        )
+
+        data = [[
+            "Medicine",
+            "Batch Number",
+            "Expiry Date",
+            "Quantity",
+            "Minimum",
+            "Facility ID",
+            "Status",
+        ]]
+
+        # Create a smaller text style for table cells.
+        cell_style = styles["Normal"]
+        cell_style.fontSize = 7
+        cell_style.leading = 9
+
+        for record in records:
+
+            if record.batch.expiry_date < today:
+                status = "EXPIRED"
+
+            elif record.quantity == 0:
+                status = "OUT OF STOCK"
+
+            elif record.quantity <= record.minimum_stock_level:
+                status = "LOW STOCK"
+
+            else:
+                status = "AVAILABLE"
+
+            facility_text = str(record.facility_id)
+
+            # Allow long UUID values to wrap inside the cell.
+            facility_paragraph = Paragraph(
+                facility_text,
+                cell_style
+            )
+
+            data.append([
+                Paragraph(record.batch.medicine.name, cell_style),
+                Paragraph(record.batch.batch_number, cell_style),
+                record.batch.expiry_date.strftime("%d-%m-%Y"),
+                str(record.quantity),
+                str(record.minimum_stock_level),
+                facility_paragraph,
+                status,
+            ])
+
+        inventory_table = Table(
+            data,
+            repeatRows=1,
+            colWidths=[
+                38 * mm,
+                32 * mm,
+                27 * mm,
+                17 * mm,
+                17 * mm,
+                65 * mm,
+                30 * mm,
+            ],
+        )
+
+        inventory_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#263B5E")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [
+                colors.white,
+                colors.HexColor("#EAF0F7"),
+            ]),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+            ("TOPPADDING", (0, 0), (-1, -1), 8),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ]))
+
+        elements.append(inventory_table)
+
+        # ------------------------------------------------
+        # 5. REPORT FOOTER
+        # ------------------------------------------------
+
+        elements.append(Spacer(1, 18))
+
+        elements.append(
+            Paragraph(
+                "HEALTH CONNECT - Integrated Public Health ERP System",
+                styles["Italic"]
+            )
+        )
+
+        document.build(elements)
+
+        buffer.seek(0)
+
+        response = HttpResponse(
+            buffer.getvalue(),
+            content_type="application/pdf"
+        )
+
+        response["Content-Disposition"] = (
+            'attachment; filename="health_connect_inventory_report.pdf"'
+        )
+
+        return response
+
 
     
 class StockTransactionViewSet(
