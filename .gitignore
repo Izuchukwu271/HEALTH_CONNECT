@@ -1,40 +1,10 @@
-
-# Python
+﻿.venv/
+venv/
 __pycache__/
 *.py[cod]
-*.pyd
-.Python
-venv/
-.venv/
-env/
-ENV/
-
-# Django
-*.log
-db.sqlite3
-media/
-staticfiles/
-
-# Environment variables and secrets
+*.sqlite3
 .env
-.env.*
-!.env.example
-
-# Node.js / React
-node_modules/
-dist/
-build/
-.next/
-
-# IDE
-.vscode/
 .idea/
-
-# Operating system
-.DS_Store
-Thumbs.db
-
-# Testing and coverage
-.coverage
-htmlcov/
-.pytest_cache/
+.venv/
+venv/
+*.sqlite3

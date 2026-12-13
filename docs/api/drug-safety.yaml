@@ -1,0 +1,43 @@
+openapi: 3.0.3
+info:
+  title: Health Connect - Drug Safety API
+  version: 0.1.0
+  description: Baseline API pour la gestion des rappels de médicaments et actions par établissement.
+paths:
+  /api/recalls/:
+    get:
+      summary: Liste les avis de rappel
+      responses:
+        "200":
+          description: Liste récupérée
+    post:
+      summary: Crée un avis de rappel
+      responses:
+        "201":
+          description: Avis créé
+  /api/recalls/{id}/:
+    get:
+      summary: Détail d'un avis de rappel
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Détail récupéré
+  /api/recall-actions/{id}/acknowledge/:
+    patch:
+      summary: Accuse réception et met à jour la quarantaine pour un établissement
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Action mise à jour
